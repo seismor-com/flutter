@@ -41,6 +41,12 @@ struct _FlViewRendererSubsurface {
   // Framebuffer the current frame is composited into.
   FlFramebuffer* framebuffer;
 
+  // Size of the last frame actually presented to the subsurface, which is
+  // what a resize waits for. Set after the present, since presenting happens
+  // outside frame_mutex (see present_layers).
+  size_t presented_width;
+  size_t presented_height;
+
   // Task runner used to wait for frames while resizing.
   FlTaskRunner* task_runner;
 
@@ -52,18 +58,13 @@ G_DEFINE_TYPE(FlViewRendererSubsurface,
               fl_view_renderer_subsurface,
               fl_view_renderer_get_type())
 
-// Get the size of the current frame in pixels. The size is zero if there is no
-// frame yet. Must be called with the frame mutex held.
+// Get the size of the last presented frame in pixels. The size is zero if
+// there is no frame yet. Must be called with the frame mutex held.
 static void get_frame_size(FlViewRendererSubsurface* self,
                            size_t* width,
                            size_t* height) {
-  if (self->framebuffer != nullptr) {
-    *width = fl_framebuffer_get_width(self->framebuffer);
-    *height = fl_framebuffer_get_height(self->framebuffer);
-  } else {
-    *width = 0;
-    *height = 0;
-  }
+  *width = self->presented_width;
+  *height = self->presented_height;
 }
 
 // Wait for a frame matching the given size to be presented, or until the
@@ -347,10 +348,27 @@ static void fl_view_renderer_subsurface_present_layers(
   // Present the composited frame directly to the subsurface using its own EGL
   // context. This reads the engine's frame texture directly, as the subsurface
   // context shares resources with the engine.
-  fl_subsurface_egl_present(self->egl,
-                            fl_framebuffer_get_texture_id(self->framebuffer),
+  //
+  // Not under frame_mutex: eglSwapBuffers can block until the compositor
+  // releases a buffer, and a synchronized subsurface's buffers are only
+  // released once the GTK thread commits the parent surface. The GTK thread
+  // takes frame_mutex in size_allocate, so holding it here deadlocked both
+  // threads -- the raster thread in eglSwapBuffers, the GTK thread in
+  // g_mutex_lock -- and the window never appeared (an app re-titling its
+  // header bar during start-up hit this most of the time). The references
+  // keep the EGL surface, subsurface and framebuffer alive even if unrealize
+  // drops ours meanwhile.
+  g_autoptr(FlSubsurfaceEGL) egl = FL_SUBSURFACE_EGL(g_object_ref(self->egl));
+  g_autoptr(FlFramebuffer) framebuffer =
+      FL_FRAMEBUFFER(g_object_ref(self->framebuffer));
+  g_mutex_unlock(&self->frame_mutex);
+
+  fl_subsurface_egl_present(egl, fl_framebuffer_get_texture_id(framebuffer),
                             width, height, fence);
 
+  g_mutex_lock(&self->frame_mutex);
+  self->presented_width = width;
+  self->presented_height = height;
   g_mutex_unlock(&self->frame_mutex);
 
   // Wake up the GTK thread if it is blocked in size_allocate waiting for this
