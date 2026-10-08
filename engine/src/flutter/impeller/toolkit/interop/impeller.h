@@ -800,6 +800,47 @@ ImpellerVulkanSwapchainCreateNew(ImpellerContext IMPELLER_NONNULL context,
                                  void* IMPELLER_NONNULL vulkan_surface_khr);
 
 //------------------------------------------------------------------------------
+/// @brief      Like `ImpellerVulkanSwapchainCreateNew` but with an explicit
+///             initial surface size in physical pixels.
+///
+///             The swapchain normally sizes its images from the surface
+///             capabilities. Window systems that leave `currentExtent`
+///             undefined (Wayland, for instance) require the size to be
+///             supplied here and updated on every resize using
+///             `ImpellerVulkanSwapchainUpdateSize`.
+///
+/// @param[in]  context             The context. Must be a Vulkan context whose
+///                                 instance is the same used to create the
+///                                 surface passed into the next argument.
+/// @param      vulkan_surface_khr  The vulkan surface. Ownership of the surface
+///                                 is transferred over to Impeller.
+/// @param[in]  size                The initial size of the surface in physical
+///                                 pixels.
+///
+/// @return     The vulkan swapchain.
+///
+IMPELLER_EXPORT IMPELLER_NODISCARD ImpellerVulkanSwapchain IMPELLER_NULLABLE
+ImpellerVulkanSwapchainCreateWithSizeNew(
+    ImpellerContext IMPELLER_NONNULL context,
+    void* IMPELLER_NONNULL vulkan_surface_khr,
+    const ImpellerISize* IMPELLER_NONNULL size);
+
+//------------------------------------------------------------------------------
+/// @brief      Notify the swapchain that the size of its surface changed. The
+///             swapchain images are recreated on the next surface acquisition.
+///
+///             This is optional on window systems that report the surface
+///             extent to Vulkan and mandatory on the others.
+///
+/// @param[in]  swapchain  The swapchain.
+/// @param[in]  size       The new size of the surface in physical pixels.
+///
+IMPELLER_EXPORT
+void ImpellerVulkanSwapchainUpdateSize(
+    ImpellerVulkanSwapchain IMPELLER_NONNULL swapchain,
+    const ImpellerISize* IMPELLER_NONNULL size);
+
+//------------------------------------------------------------------------------
 /// @brief      Retain a strong reference to the object. The object can be NULL
 ///             in which case this method is a no-op.
 ///

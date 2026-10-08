@@ -210,6 +210,34 @@ ImpellerVulkanSwapchain ImpellerVulkanSwapchainCreateNew(
 }
 
 IMPELLER_EXTERN_C
+ImpellerVulkanSwapchain ImpellerVulkanSwapchainCreateWithSizeNew(
+    ImpellerContext context,
+    void* vulkan_surface_khr,
+    const ImpellerISize* size) {
+#if IMPELLER_ENABLE_VULKAN
+  return Create<SwapchainVK>(
+             *GetPeer(context),                                   //
+             reinterpret_cast<VkSurfaceKHR>(vulkan_surface_khr),  //
+             ToImpellerType(*size)                                //
+             )
+      .Leak();
+#else   // IMPELLER_ENABLE_VULKAN
+  VALIDATION_LOG << "Vulkan not available.";
+  return nullptr;
+#endif  // IMPELLER_ENABLE_VULKAN
+}
+
+IMPELLER_EXTERN_C
+void ImpellerVulkanSwapchainUpdateSize(ImpellerVulkanSwapchain swapchain,
+                                       const ImpellerISize* size) {
+#if IMPELLER_ENABLE_VULKAN
+  GetPeer(swapchain)->UpdateSurfaceSize(ToImpellerType(*size));
+#else   // IMPELLER_ENABLE_VULKAN
+  VALIDATION_LOG << "Vulkan not available.";
+#endif  // IMPELLER_ENABLE_VULKAN
+}
+
+IMPELLER_EXTERN_C
 void ImpellerVulkanSwapchainRetain(ImpellerVulkanSwapchain swapchain) {
   ObjectBase::SafeRetain(swapchain);
 }

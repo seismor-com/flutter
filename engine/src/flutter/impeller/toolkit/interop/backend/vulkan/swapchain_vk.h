@@ -17,7 +17,9 @@ class SwapchainVK final
     : public Object<SwapchainVK,
                     IMPELLER_INTERNAL_HANDLE_NAME(ImpellerVulkanSwapchain)> {
  public:
-  SwapchainVK(Context& context, VkSurfaceKHR surface);
+  SwapchainVK(Context& context,
+              VkSurfaceKHR surface,
+              ISize size = ISize::MakeWH(1, 1));
 
   ~SwapchainVK();
 
@@ -28,6 +30,15 @@ class SwapchainVK final
   SwapchainVK& operator=(const SwapchainVK&) = delete;
 
   ScopedObject<SurfaceVK> AcquireNextSurface();
+
+  //----------------------------------------------------------------------------
+  /// @brief      Records a new surface size. The swapchain images are
+  ///             recreated on the next drawable acquisition. Required on window
+  ///             systems that leave the surface's `currentExtent` undefined.
+  ///
+  /// @param[in]  size  The size of the surface in physical pixels.
+  ///
+  void UpdateSurfaceSize(const ISize& size);
 
  private:
   ScopedObject<Context> context_;

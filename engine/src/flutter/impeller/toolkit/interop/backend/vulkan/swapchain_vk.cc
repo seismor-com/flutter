@@ -8,7 +8,7 @@
 
 namespace impeller::interop {
 
-SwapchainVK::SwapchainVK(Context& context, VkSurfaceKHR c_surface)
+SwapchainVK::SwapchainVK(Context& context, VkSurfaceKHR c_surface, ISize size)
     : context_(Ref(&context)) {
   if (!context.IsVulkan()) {
     VALIDATION_LOG << "Context is not Vulkan.";
@@ -25,9 +25,12 @@ SwapchainVK::SwapchainVK(Context& context, VkSurfaceKHR c_surface)
   auto surface = vk::UniqueSurfaceKHR(
       vk::SurfaceKHR{c_surface},
       impeller::ContextVK::Cast(*context_->GetContext()).GetInstance());
+  // The size only matters when the surface capabilities leave `currentExtent`
+  // undefined (Wayland); otherwise the swapchain sizes itself from the
+  // surface.
   auto swapchain = impeller::SwapchainVK::Create(context.GetContext(),  //
                                                  std::move(surface),    //
-                                                 ISize::MakeWH(1, 1)    //
+                                                 size                   //
   );
   if (!swapchain) {
     VALIDATION_LOG << "Could not create Vulkan swapchain.";
@@ -40,6 +43,13 @@ SwapchainVK::~SwapchainVK() = default;
 
 bool SwapchainVK::IsValid() const {
   return swapchain_ && swapchain_->IsValid();
+}
+
+void SwapchainVK::UpdateSurfaceSize(const ISize& size) {
+  if (!IsValid()) {
+    return;
+  }
+  swapchain_->UpdateSurfaceSize(size);
 }
 
 ScopedObject<SurfaceVK> SwapchainVK::AcquireNextSurface() {
