@@ -25,7 +25,8 @@ struct _FlSubsurfaceEGL {
   // Native Wayland window backing the EGL surface.
   struct wl_egl_window* egl_window;
 
-  // Buffer scale currently set on the Wayland surface.
+  // The buffer scale set on the subsurface. Buffer sizes have to be an integer
+  // multiple of this.
   gint scale;
 
   // Scale factor requested by the widget; applied to the surface in present()
@@ -51,10 +52,6 @@ struct _FlSubsurfaceEGL {
   // Shader used to draw the engine frame when glBlitFramebuffer is unavailable.
   // NULL when [can_blit].
   FlCompositorOpenGLShader* shader;
-
-  // The buffer scale set on the subsurface. Buffer sizes have to be an integer
-  // multiple of this.
-  gint scale;
 
   // The size egl_window has been resized to. The buffer for the next frame is
   // acquired when the current one is swapped, so this is the size that buffer
@@ -159,7 +156,6 @@ static void setup(FlSubsurfaceEGL* self,
   }
 
   wl_surface_set_buffer_scale(surface, scale);
-  self->scale = scale;
   g_atomic_int_set(&self->pending_scale, scale);
 
   eglMakeCurrent(egl_display, self->egl_surface, self->egl_surface,
@@ -347,10 +343,12 @@ void fl_subsurface_egl_present(FlSubsurfaceEGL* self,
   // Apply a changed scale factor together with the first frame whose size is
   // a multiple of it. The buffer scale is double-buffered surface state, so
   // sending it here makes it take effect in the commit eglSwapBuffers performs
-  // below, atomically with the attached buffer.
+  // below, atomically with the attached buffer. The buffer was rounded up to
+  // the old scale above, so it has to be a multiple of the new one as well.
   gint scale = g_atomic_int_get(&self->pending_scale);
   if (scale != self->scale && scale > 0 && width % scale == 0 &&
-      height % scale == 0) {
+      height % scale == 0 && self->buffer_width % scale == 0 &&
+      self->buffer_height % scale == 0) {
     wl_surface_set_buffer_scale(fl_subsurface_get_surface(self->subsurface),
                                 scale);
     self->scale = scale;
