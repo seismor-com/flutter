@@ -4,6 +4,7 @@
 
 import 'dart:async';
 
+import 'package:meta/meta.dart';
 import 'package:process/process.dart';
 
 import 'application_package.dart';
@@ -30,7 +31,14 @@ abstract class DesktopDevice extends Device {
     required ToolContext super.toolContext,
   }) : super(category: Category.desktop, logger: toolContext.logger);
 
+  /// How long [dispose] waits for tracked processes to report their exit, since a
+  /// crashed app's exit can arrive after the VM service disconnect that
+  /// triggered [dispose].
+  @visibleForTesting
+  static const kExitReportGracePeriod = Duration(milliseconds: 500);
+
   final _runningProcesses = <Process>{};
+  final _pendingExitChecks = <Future<void>>{};
   final _deviceLogReader = DesktopLogReader();
 
   @override
@@ -123,14 +131,23 @@ abstract class DesktopDevice extends Device {
       rethrow;
     }
     _runningProcesses.add(process);
-    unawaited(process.exitCode.then((_) => _runningProcesses.remove(process)));
+    final Future<void> exitFuture = process.exitCode.then((int exitCode) async {
+      _runningProcesses.remove(process);
+      final Future<void> exitCheck = onProcessExited(process, exitCode);
+      _pendingExitChecks.add(exitCheck);
+      try {
+        await exitCheck;
+      } finally {
+        _pendingExitChecks.remove(exitCheck);
+      }
+    });
 
     _deviceLogReader.listenToProcessOutput(process);
     if (debuggingOptions.buildInfo.isRelease) {
       return LaunchResult.succeeded();
     }
     final vmServiceDiscovery = ProtocolDiscovery.vmService(
-      SingleLaunchLogReader(_deviceLogReader.logLines, process.exitCode),
+      SingleLaunchLogReader(_deviceLogReader.logLines, exitFuture),
       devicePort: debuggingOptions.deviceVmServicePort,
       hostPort: debuggingOptions.hostVmServicePort,
       ipv6: debuggingOptions.ipv6,
@@ -139,7 +156,7 @@ abstract class DesktopDevice extends Device {
     try {
       Timer? timer;
       if (this is MacOSDevice) {
-        if (await botDetector.isRunningOnBot) {
+        if (botDetector.isRunningOnBot) {
           const defaultTimeout = 5;
           timer = Timer(const Duration(minutes: defaultTimeout), () {
             // As of macOS 14, if sandboxing is enabled and the app is not codesigned,
@@ -202,6 +219,14 @@ abstract class DesktopDevice extends Device {
 
   @override
   Future<void> dispose() async {
+    if (_runningProcesses.isNotEmpty) {
+      await Future.wait(<Future<int>>[
+        for (final Process process in _runningProcesses) process.exitCode,
+      ]).timeout(kExitReportGracePeriod, onTimeout: () => const <int>[]);
+    }
+    while (_pendingExitChecks.isNotEmpty) {
+      await Future.wait<void>(_pendingExitChecks);
+    }
     await portForwarder.dispose();
   }
 
@@ -220,6 +245,15 @@ abstract class DesktopDevice extends Device {
   /// steps to be run.
   void onAttached(ApplicationPackage package, BuildInfo buildInfo, Process process) {}
 
+  /// Called after a process exits, allowing any device-specific extra
+  /// steps (such as crash diagnostics) to be run.
+  ///
+  /// Both [dispose] and debug/profile startup failure handling in [startApp]
+  /// await the returned future, so overrides should bound any asynchronous
+  /// work with a short timeout.
+  @protected
+  Future<void> onProcessExited(Process process, int exitCode) async {}
+
   /// Computes a set of environment variables used to pass debugging information
   /// to the engine without interfering with application level command line
   /// arguments.
@@ -232,102 +266,14 @@ abstract class DesktopDevice extends Device {
     bool traceStartup,
     String? route,
   ) {
-    var flags = 0;
-    final environment = <String, String>{};
-
-    void addFlag(String value) {
-      flags += 1;
-      environment['FLUTTER_ENGINE_SWITCH_$flags'] = value;
-    }
-
-    void finish() {
-      environment['FLUTTER_ENGINE_SWITCHES'] = flags.toString();
-    }
-
-    addFlag('enable-dart-profiling=true');
-
-    if (debuggingOptions.profileStartup) {
-      addFlag('profile-startup=true');
-    }
-    if (traceStartup) {
-      addFlag('trace-startup=true');
-    }
-    if (route != null) {
-      addFlag('route=$route');
-    }
-    if (debuggingOptions.enableSoftwareRendering) {
-      addFlag('enable-software-rendering=true');
-    }
-    if (debuggingOptions.skiaDeterministicRendering) {
-      addFlag('skia-deterministic-rendering=true');
-    }
-    if (debuggingOptions.traceSkia) {
-      addFlag('trace-skia=true');
-    }
-    if (debuggingOptions.traceAllowlist != null) {
-      addFlag('trace-allowlist=${debuggingOptions.traceAllowlist}');
-    }
-    if (debuggingOptions.traceSkiaAllowlist != null) {
-      addFlag('trace-skia-allowlist=${debuggingOptions.traceSkiaAllowlist}');
-    }
-    if (debuggingOptions.traceSystrace) {
-      addFlag('trace-systrace=true');
-    }
-    if (debuggingOptions.traceToFile != null) {
-      addFlag('trace-to-file=${debuggingOptions.traceToFile}');
-    }
-    if (debuggingOptions.endlessTraceBuffer) {
-      addFlag('endless-trace-buffer=true');
-    }
-    if (debuggingOptions.profileMicrotasks) {
-      addFlag('profile-microtasks=true');
-    }
-    if (debuggingOptions.purgePersistentCache) {
-      addFlag('purge-persistent-cache=true');
-    }
-    switch (debuggingOptions.enableImpeller) {
-      case ImpellerStatus.enabled:
-        addFlag('enable-impeller=true');
-      case ImpellerStatus.disabled:
-        addFlag('enable-impeller=false');
-      case ImpellerStatus.platformDefault:
-        break;
-    }
-    if (debuggingOptions.enableFlutterGpu) {
-      addFlag('enable-flutter-gpu=true');
-    }
-    // Options only supported when there is a VM Service connection between the
-    // tool and the device, usually in debug or profile mode.
-    if (debuggingOptions.debuggingEnabled) {
-      if (debuggingOptions.deviceVmServicePort != null) {
-        addFlag('vm-service-port=${debuggingOptions.deviceVmServicePort}');
-      }
-      if (debuggingOptions.buildInfo.isDebug) {
-        addFlag('enable-checked-mode=true');
-        addFlag('verify-entry-points=true');
-      }
-      if (debuggingOptions.startPaused) {
-        addFlag('start-paused=true');
-      }
-      if (debuggingOptions.disableServiceAuthCodes) {
-        addFlag('disable-service-auth-codes=true');
-      }
-      if (debuggingOptions.disableServiceOriginCheck) {
-        addFlag('disable-service-origin-check=true');
-      }
-      final String dartVmFlags = debuggingOptions.dartFlags;
-      if (dartVmFlags.isNotEmpty) {
-        addFlag('dart-flags=$dartVmFlags');
-      }
-      if (debuggingOptions.useTestFonts) {
-        addFlag('use-test-fonts=true');
-      }
-      if (debuggingOptions.verboseSystemLogs) {
-        addFlag('verbose-logging=true');
-      }
-    }
-    finish();
-    return environment;
+    final List<String> switches = debuggingOptions.computeFlutterEngineSwitches(
+      route: route,
+      traceStartup: traceStartup,
+    );
+    return <String, String>{
+      for (var i = 0; i < switches.length; i++) 'FLUTTER_ENGINE_SWITCH_${i + 1}': switches[i],
+      'FLUTTER_ENGINE_SWITCHES': switches.length.toString(),
+    };
   }
 }
 
@@ -367,7 +313,7 @@ class DesktopLogReader extends DeviceLogReader {
   String get name => 'desktop';
 
   @override
-  void dispose() {
+  Future<void> dispose() async {
     // Nothing to dispose.
   }
 
@@ -384,10 +330,11 @@ class DesktopLogReader extends DeviceLogReader {
 /// returned by `getLogReader()` can't provide that signal — it must survive
 /// across relaunches — so a fresh, throwaway [SingleLaunchLogReader] is
 /// created for each [DesktopDevice.startApp] call instead, scoped to that
-/// single process via `scope` (typically `process.exitCode`). This mirrors
-/// how `AndroidDevice.startApp` avoids reusing its cached `getLogReader()`
-/// singleton for the same reason, constructing a fresh `AdbLogReader` for VM
-/// Service discovery on each launch.
+/// single launch via `scope` (in [DesktopDevice.startApp], the future that
+/// completes after `process.exitCode` and [DesktopDevice.onProcessExited]).
+/// This mirrors how `AndroidDevice.startApp` avoids reusing its cached
+/// `getLogReader()` singleton for the same reason, constructing a fresh
+/// `AdbLogReader` for VM Service discovery on each launch.
 class SingleLaunchLogReader extends DeviceLogReader {
   SingleLaunchLogReader(Stream<String> source, Future<void> scope) {
     _subscription = source.listen(_controller.add, onError: _controller.addError);
@@ -410,9 +357,9 @@ class SingleLaunchLogReader extends DeviceLogReader {
   String get name => 'desktop (single launch)';
 
   @override
-  void dispose() {
-    unawaited(_subscription.cancel());
-    unawaited(_controller.close());
+  Future<void> dispose() async {
+    await _subscription.cancel();
+    await _controller.close();
   }
 
   @override

@@ -307,14 +307,14 @@ void _applyTextStyleToNative(EngineTextStyle style, SkwasmNativeTextStyle native
     skStringFree(localeHandle);
   }
   if (style.background != null) {
-    final PaintHandle backgroundPaint = (style.background! as SkwasmPaint).toRawPaint();
-    textStyleSetBackground(handle, backgroundPaint);
-    paintDispose(backgroundPaint);
+    final backgroundPaint = (style.background! as EnginePaint).createBackendPaint() as SkwasmPaint;
+    textStyleSetBackground(handle, backgroundPaint.handle);
+    backgroundPaint.dispose();
   }
   if (style.foreground != null) {
-    final PaintHandle foregroundPaint = (style.foreground! as SkwasmPaint).toRawPaint();
-    textStyleSetForeground(handle, foregroundPaint);
-    paintDispose(foregroundPaint);
+    final foregroundPaint = (style.foreground! as EnginePaint).createBackendPaint() as SkwasmPaint;
+    textStyleSetForeground(handle, foregroundPaint.handle);
+    foregroundPaint.dispose();
   }
   if (style.shadows != null) {
     for (final ui.Shadow shadow in style.shadows!) {
@@ -389,44 +389,57 @@ ParagraphStyleHandle _createNativeParagraphStyle(
   SkwasmFontCollection collection,
 ) {
   final ParagraphStyleHandle handle = paragraphStyleCreate();
-  if (style.textAlign != null) {
-    paragraphStyleSetTextAlign(handle, style.textAlign!.index);
+  try {
+    if (style.textAlign != null) {
+      paragraphStyleSetTextAlign(handle, style.textAlign!.index);
+    }
+    if (style.textDirection != null) {
+      paragraphStyleSetTextDirection(handle, style.textDirection!.index);
+    }
+    if (style.maxLines != null) {
+      paragraphStyleSetMaxLines(handle, style.maxLines!);
+    }
+    if (style.height != null) {
+      paragraphStyleSetHeight(handle, style.height!);
+    }
+    if (style.textHeightBehavior != null) {
+      paragraphStyleSetTextHeightBehavior(
+        handle,
+        style.textHeightBehavior!.applyHeightToFirstAscent,
+        style.textHeightBehavior!.applyHeightToLastDescent,
+      );
+    }
+    if (style.ellipsis != null) {
+      final SkStringHandle ellipsisHandle = skStringFromDartString(style.ellipsis!);
+      paragraphStyleSetEllipsis(handle, ellipsisHandle);
+      skStringFree(ellipsisHandle);
+    }
+    final EngineStrutStyle? strutStyle = style.effectiveStrutStyle;
+    if (strutStyle != null) {
+      final StrutStyleHandle strutStyleHandle = _createNativeStrutStyle(strutStyle);
+      paragraphStyleSetStrutStyle(handle, strutStyleHandle);
+      strutStyleDispose(strutStyleHandle);
+    }
+    final SkwasmNativeTextStyle textStyle = collection.defaultTextStyle.copy();
+    try {
+      _applyTextStyleToNative(style.getTextStyle(), textStyle);
+      paragraphStyleSetTextStyle(handle, textStyle.handle);
+    } finally {
+      textStyle.dispose();
+    }
+    paragraphStyleSetApplyRoundingHack(handle, false);
+    // Like the native engine, render soft hyphens unless they are hidden.
+    paragraphStyleSetRenderSoftHyphens(handle, style.hyphens != ui.Hyphens.hidden);
+    if (style.hyphenCharacter != null) {
+      final SkStringHandle hyphenCharacterHandle = skStringFromDartString(style.hyphenCharacter!);
+      paragraphStyleSetSoftHyphenString(handle, hyphenCharacterHandle);
+      skStringFree(hyphenCharacterHandle);
+    }
+    return handle;
+  } catch (_) {
+    paragraphStyleDispose(handle);
+    rethrow;
   }
-  if (style.textDirection != null) {
-    paragraphStyleSetTextDirection(handle, style.textDirection!.index);
-  }
-  if (style.maxLines != null) {
-    paragraphStyleSetMaxLines(handle, style.maxLines!);
-  }
-  if (style.height != null) {
-    paragraphStyleSetHeight(handle, style.height!);
-  }
-  if (style.textHeightBehavior != null) {
-    paragraphStyleSetTextHeightBehavior(
-      handle,
-      style.textHeightBehavior!.applyHeightToFirstAscent,
-      style.textHeightBehavior!.applyHeightToLastDescent,
-    );
-  }
-  if (style.ellipsis != null) {
-    final SkStringHandle ellipsisHandle = skStringFromDartString(style.ellipsis!);
-    paragraphStyleSetEllipsis(handle, ellipsisHandle);
-    skStringFree(ellipsisHandle);
-  }
-  final EngineStrutStyle? strutStyle = style.effectiveStrutStyle;
-  if (strutStyle != null) {
-    final StrutStyleHandle strutStyleHandle = _createNativeStrutStyle(strutStyle);
-    paragraphStyleSetStrutStyle(handle, strutStyleHandle);
-    strutStyleDispose(strutStyleHandle);
-  }
-  final SkwasmNativeTextStyle textStyle = collection.defaultTextStyle.copy();
-  _applyTextStyleToNative(style.getTextStyle(), textStyle);
-  paragraphStyleSetTextStyle(handle, textStyle.handle);
-  textStyle.dispose();
-  paragraphStyleSetApplyRoundingHack(handle, false);
-  // Like the native engine, render soft hyphens unless they are hidden.
-  paragraphStyleSetRenderSoftHyphens(handle, style.hyphens != ui.Hyphens.hidden);
-  return handle;
 }
 
 class SkwasmParagraphBuilder implements BackendParagraphBuilder {
@@ -592,9 +605,12 @@ class SkwasmParagraphBuilder implements BackendParagraphBuilder {
   @override
   void pushStyle(EngineTextStyle mergedStyle) {
     final SkwasmNativeTextStyle nativeStyle = fontCollection.defaultTextStyle.copy();
-    _applyTextStyleToNative(mergedStyle, nativeStyle);
-    paragraphBuilderPushStyle(handle, nativeStyle.handle);
-    nativeStyle.dispose();
+    try {
+      _applyTextStyleToNative(mergedStyle, nativeStyle);
+      paragraphBuilderPushStyle(handle, nativeStyle.handle);
+    } finally {
+      nativeStyle.dispose();
+    }
   }
 }
 

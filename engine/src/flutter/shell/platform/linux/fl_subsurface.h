@@ -58,15 +58,32 @@ struct wl_surface* fl_subsurface_get_surface(FlSubsurface* subsurface);
 void fl_subsurface_set_position(FlSubsurface* subsurface, gint x, gint y);
 
 /**
- * fl_subsurface_commit_parent:
+ * fl_subsurface_set_sync:
  * @subsurface: an #FlSubsurface.
  *
- * Commits the parent surface. The subsurface is synchronized with its parent,
- * so pending state such as a newly presented frame or position is only shown
- * once the parent surface is committed. This applies that state without
- * requiring the parent to be redrawn.
+ * Synchronizes the subsurface with its parent surface, so frames committed to
+ * it are held back until the parent surface is next committed.
  */
-void fl_subsurface_commit_parent(FlSubsurface* subsurface);
+void fl_subsurface_set_sync(FlSubsurface* subsurface);
+
+/**
+ * fl_subsurface_set_desync:
+ * @subsurface: an #FlSubsurface.
+ *
+ * Desynchronizes the subsurface from its parent surface, so frames committed
+ * to it are shown as soon as they are committed. A frame that was held back
+ * while synchronized is shown now.
+ */
+void fl_subsurface_set_desync(FlSubsurface* subsurface);
+
+/**
+ * fl_subsurface_destroy:
+ * @subsurface: an #FlSubsurface.
+ *
+ * Destroys the Wayland subsurface, removing it from its parent surface so it
+ * is no longer shown.
+ */
+void fl_subsurface_destroy(FlSubsurface* subsurface);
 
 G_END_DECLS
 

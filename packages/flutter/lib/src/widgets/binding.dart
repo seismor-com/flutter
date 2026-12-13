@@ -37,8 +37,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../foundation/_features.dart';
-import '_accessibility_evaluations.dart';
 import '_window.dart';
+import 'accessibility_evaluations.dart';
 import 'accessibility_inspector.dart';
 import 'app.dart';
 import 'debug.dart';
@@ -409,6 +409,17 @@ abstract mixin class WidgetsBindingObserver {
   /// This method exposes notifications from
   /// [dart:ui.PlatformDispatcher.onAccessibilityFeaturesChanged].
   void didChangeAccessibilityFeatures() {}
+
+  /// Called when the [PlatformDispatcher.alwaysUse24HourFormat] setting changes.
+  ///
+  /// This method exposes notifications from
+  /// [dart:ui.PlatformDispatcher.onAlwaysUse24HourFormatChanged].
+  ///
+  /// See also:
+  ///
+  ///  * [MediaQuery.alwaysUse24HourFormatOf], which provides a similar service with
+  ///    less boilerplate.
+  void didChangeAlwaysUse24HourFormat() {}
 }
 
 /// The glue between the widgets layer and the Flutter engine.
@@ -774,25 +785,29 @@ mixin WidgetsBinding
                 'minNormalTextContrastRatio': final String minNormalTextContrastRatio,
                 'minLargeTextContrastRatio': final String minLargeTextContrastRatio,
               }) {
-                final EvaluationResult result = await MinimumTextContrastEvaluation(
-                  minNormalTextContrastRatio: double.parse(minNormalTextContrastRatio),
-                  minLargeTextContrastRatio: double.parse(minLargeTextContrastRatio),
+                final double normalRatio = double.parse(minNormalTextContrastRatio);
+                final double largeRatio = double.parse(minLargeTextContrastRatio);
+                final AccessibilityEvaluationResult result = await MinimumTextContrastEvaluation(
+                  targetContrastRatio: (double? fontSize, {required bool bold}) {
+                    return MinimumTextContrastEvaluation.isLargeText(fontSize, bold: bold)
+                        ? largeRatio
+                        : normalRatio;
+                  },
                 ).evaluate(this);
                 return _formatEvaluationResult(result.violations);
               }
               throw Exception('Invalid arguments');
             case AccessibilityEvaluationType.minimumTapTarget:
               if (parameters case {'targetSize': final String targetSize}) {
-                final EvaluationResult result = await MinimumTapTargetEvaluation(
+                final AccessibilityEvaluationResult result = await MinimumTapTargetEvaluation(
                   size: Size.square(double.parse(targetSize)),
                 ).evaluate(this);
                 return _formatEvaluationResult(result.violations);
               }
               throw Exception('Invalid arguments');
             case AccessibilityEvaluationType.labeledTapTarget:
-              final EvaluationResult result = await const LabeledTapTargetEvaluation().evaluate(
-                this,
-              );
+              final AccessibilityEvaluationResult result = await const LabeledTapTargetEvaluation()
+                  .evaluate(this);
               return _formatEvaluationResult(result.violations);
             case AccessibilityEvaluationType.minimumNonTextContrast:
             case AccessibilityEvaluationType.unlabeledLeafNode:
@@ -823,9 +838,11 @@ mixin WidgetsBinding
     }());
   }
 
-  Map<String, List<Map<String, String>>> _formatEvaluationResult(List<Violation> violations) {
+  Map<String, List<Map<String, String>>> _formatEvaluationResult(
+    List<AccessibilityViolation> violations,
+  ) {
     return <String, List<Map<String, String>>>{
-      'result': violations.map((Violation violation) {
+      'result': violations.map((AccessibilityViolation violation) {
         return <String, String>{
           'nodeId': violation.node.id.toString(),
           'message': violation.reason,
@@ -986,6 +1003,27 @@ mixin WidgetsBinding
             library: 'widgets library',
             context: ErrorDescription(
               'while dispatching notifications for WidgetsBindingObserver.didChangePlatformBrightness',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  void handleAlwaysUse24HourFormatChanged() {
+    super.handleAlwaysUse24HourFormatChanged();
+    for (final observer in List<WidgetsBindingObserver>.of(_observers)) {
+      try {
+        observer.didChangeAlwaysUse24HourFormat();
+      } catch (exception, stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: exception,
+            stack: stack,
+            library: 'widgets library',
+            context: ErrorDescription(
+              'while dispatching notifications for WidgetsBindingObserver.didChangeAlwaysUse24HourFormat',
             ),
           ),
         );
