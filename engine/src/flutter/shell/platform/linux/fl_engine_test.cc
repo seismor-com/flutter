@@ -87,7 +87,7 @@ static VsyncCallback start_engine_with_vsync(
   fl_engine_get_embedder_api(engine)->Initialize = MOCK_ENGINE_PROC(
       Initialize, ([](size_t version, const FlutterRendererConfig* config,
                       const FlutterProjectArgs* args, void* user_data,
-                      FLUTTER_API_SYMBOL(FlutterEngine) * engine_out) {
+                      FLUTTER_API_SYMBOL(FlutterEngine)* engine_out) {
         callback = args->vsync_callback;
         return kSuccess;
       }));
